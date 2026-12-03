@@ -60,20 +60,20 @@ jobs:
           $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
           docker run --rm -v "${{ github.workspace }}:/work" -w /work -e VER="$ver" -e B64="$b64" ubuntu:22.04 bash -c 'echo "$B64" | base64 -d | bash'
 
-      # ── 3. Публикация в Nexus (APT deploy) ───────────────────────────
+            # ── 3. Публикация в Nexus (APT deploy) ───────────────────────────
       - name: Upload .deb to Nexus (APT deploy)
         run: |
           $debPath = "${{ steps.pack.outputs.deb_path }}"
           $debName = Split-Path $debPath -Leaf
-          $url = "http://localhost:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/$debName"
+          $url = "http://localhost:8081/service/rest/v1/components?repository=syspulse"
 
           curl.exe --fail --silent --show-error `
             --user "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" `
-            -H "Content-Type: application/vnd.debian.binary-package" `
-            --upload-file "$debPath" `
-            "$url"
+            -X POST "$url" `
+            -F "apt.asset=@$debPath"
 
-          Write-Host "✅ Package $debName deployed to Nexus APT repository 'syspulse'."
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Package $debName deployed to Nexus APT repository 'syspulse'."
 
       # ── 4. Верификация установки через apt в чистом Ubuntu ──────────
       - name: Verify install via apt in Ubuntu container
