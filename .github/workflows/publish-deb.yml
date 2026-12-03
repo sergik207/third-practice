@@ -33,18 +33,32 @@ jobs:
           "pkg_ver=$ver" >> $env:GITHUB_OUTPUT
           "deb_path=dist/syspulse_${ver}_amd64.deb" >> $env:GITHUB_OUTPUT
 
-          docker run --rm -v "${{ github.workspace }}:/work" -w /work -e VER="$ver" ubuntu:22.04 bash -c '
-            set -euo pipefail
-            PKG=syspulse
-            ROOT=build/${PKG}_${VER}
-            mkdir -p "${ROOT}/DEBIAN" "${ROOT}/usr/bin"
-            cp dist/syspulse "${ROOT}/usr/bin/${PKG}"
-            chmod 755 "${ROOT}/usr/bin/${PKG}"
+          $script = @"
+          set -euo pipefail
+          PKG=syspulse
+          ROOT=build/`${PKG}_`${VER}
+          rm -rf "`${ROOT}"
+          mkdir -p "`${ROOT}/DEBIAN" "`${ROOT}/usr/bin"
+          cp dist/syspulse "`${ROOT}/usr/bin/`${PKG}"
+          chmod 755 "`${ROOT}/usr/bin/`${PKG}"
 
-            printf "Package: %s\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n" "${PKG}" "${VER}" > "${ROOT}/DEBIAN/control"
+          cat <<EOF > "`${ROOT}/DEBIAN/control"
+          Package: `${PKG}
+          Version: `${VER}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: DevOps Team <devops@example.com>
+          Description: Lightweight CLI tool for a system health snapshot
+           Reads /proc and reports uptime, load average and memory info.
+          Depends: libc6 (>= 2.17)
+          EOF
 
-            dpkg-deb --build --root-owner-group "${ROOT}" "dist/${PKG}_${VER}_amd64.deb"
-          '
+          dpkg-deb --build --root-owner-group "`${ROOT}" "dist/`${PKG}_`${VER}_amd64.deb"
+          "@ -replace "`r`n", "`n"
+
+          $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work -e VER="$ver" -e B64="$b64" ubuntu:22.04 bash -c 'echo "$B64" | base64 -d | bash'
 
       # ── 3. Публикация в Nexus (APT deploy) ───────────────────────────
       - name: Upload .deb to Nexus (APT deploy)
@@ -67,27 +81,32 @@ jobs:
           NEXUS_HOST: ${{ secrets.NEXUS_HOST }}
         run: |
           Write-Host "🧪 Installing syspulse from Nexus inside a clean ubuntu:22.04..."
+          $script = @'
+          set -euo pipefail
+          apt-get update -y
+          apt-get install -y --no-install-recommends ca-certificates curl || true
+
+          echo "deb [trusted=yes] http://${NEXUS_HOST}:8081/repository/syspulse/ ${APT_DIST} ${APT_COMPONENT}" \
+            > /etc/apt/sources.list.d/syspulse.list
+
+          apt-get update
+          apt-get install -y syspulse
+
+          echo "---- package info ----"
+          dpkg -s syspulse | grep -E "^(Package|Version|Architecture)"
+          echo "---- run app ----"
+          syspulse --version
+          syspulse
+          '@ -replace "`r`n", "`n"
+
+          $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
           docker run --rm `
             -e NEXUS_HOST="$env:NEXUS_HOST" `
             -e APT_DIST="$env:APT_DIST" `
             -e APT_COMPONENT="$env:APT_COMPONENT" `
-            ubuntu:22.04 bash -c '
-              set -euo pipefail
-              apt-get update -y
-              apt-get install -y --no-install-recommends ca-certificates curl || true
+            -e B64="$b64" `
+            ubuntu:22.04 bash -c 'echo "$B64" | base64 -d | bash'
 
-              echo "deb [trusted=yes] http://${NEXUS_HOST}:8081/repository/syspulse/ ${APT_DIST} ${APT_COMPONENT}" \
-                > /etc/apt/sources.list.d/syspulse.list
-
-              apt-get update
-              apt-get install -y syspulse
-
-              echo "---- package info ----"
-              dpkg -s syspulse | grep -E "^(Package|Version|Architecture)"
-              echo "---- run app ----"
-              syspulse --version
-              syspulse
-            '
           Write-Host "✅ Verification passed: syspulse installed from Nexus and runs correctly."
 
       # ── 5. Артефакты (для аудита) ────────────────────────────────────
