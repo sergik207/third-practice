@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
 
 env:
-  GO_VERSION: "1.21"
   APT_DIST: stable
   APT_COMPONENT: main
 
@@ -18,17 +17,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # ── 1. Сборка статического бинарника ─────────────────────────────
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
+      # ── 1. Сборка статического бинарника в Docker ────────────────────
       - name: Build static Linux binary
         shell: bash
         run: |
           mkdir -p dist
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/syspulse .
+          MSYS_NO_PATHCONV=1 docker run --rm \
+            -v "$(pwd -W):/work" \
+            -w /work \
+            golang:1.21-alpine sh -c "GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/syspulse ."
           echo "✅ Binary built: $(ls -lh dist/syspulse)"
 
       # ── 2. Упаковка в .deb ───────────────────────────────────────────
